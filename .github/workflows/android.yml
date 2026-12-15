@@ -1,0 +1,53 @@
+# Freefall for Android: unit tests (the agent, the command language, the
+# safety gate, a full Live loop against a fake Gemini Live server), then the
+# APK. Download Freefall-<n>.apk from the run's artifacts.
+name: android
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key (optional repo secrets; without them the build is debug-signed)
+        env:
+          KS: ${{ secrets.FREEFALL_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/freefall.jks"
+            echo "FREEFALL_KEYSTORE=$RUNNER_TEMP/freefall.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Build APK
+        env:
+          FREEFALL_KEYSTORE_PASSWORD: ${{ secrets.FREEFALL_KEYSTORE_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon assembleRelease
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk "out/Freefall-${GITHUB_RUN_NUMBER}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Freefall-APK
+          path: out/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-report
+          path: app/build/reports/tests/

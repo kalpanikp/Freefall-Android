@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_summary">Talk, it taps: Gemini Live works your apps while you talk.</string>
+    <string name="a11y_description">Freefall reads what is on screen and taps, scrolls and types for you, only while Live is on and only for what you ask. It never reads password fields, and asks before sending, paying, deleting or posting. Your screen and voice go only to Google Gemini, with your own API key. Stop anytime: volume down twice, the bubble, or the notification.</string>
+</resources>
