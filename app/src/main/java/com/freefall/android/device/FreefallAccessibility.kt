@@ -170,7 +170,6 @@ class FreefallAccessibility : AccessibilityService(), Device {
                 override fun onSuccess(s: AccessibilityService.ScreenshotResult) {
                     try {
                         val hw = Bitmap.wrapHardwareBuffer(s.hardwareBuffer, s.colorSpace)
-                        s.hardwareBuffer.close()
                         if (hw != null) {
                             val w = 768
                             val h = (hw.height.toLong() * w / hw.width).toInt()
@@ -184,6 +183,7 @@ class FreefallAccessibility : AccessibilityService(), Device {
                             hw.recycle()
                         }
                     } finally {
+                        s.hardwareBuffer.close() // only after the pixels were copied out
                         done.countDown()
                     }
                 }
