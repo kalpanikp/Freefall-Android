@@ -26,6 +26,7 @@ android {
                 keyAlias = "freefall"
                 keyPassword = System.getenv("FREEFALL_KEYSTORE_PASSWORD")
             } else {
+                // Local builds: the debug key (assembleDebug creates it).
                 val debug = getByName("debug")
                 storeFile = debug.storeFile
                 storePassword = debug.storePassword

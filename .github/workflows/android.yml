@@ -30,15 +30,20 @@ jobs:
           if [ -n "$KS" ]; then
             echo "$KS" | base64 -d > "$RUNNER_TEMP/freefall.jks"
             echo "FREEFALL_KEYSTORE=$RUNNER_TEMP/freefall.jks" >> "$GITHUB_ENV"
+          else
+            # No stable key in the repo secrets: a throwaway one for this build.
+            keytool -genkeypair -keystore "$RUNNER_TEMP/freefall.jks" -alias freefall -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass throwaway -keypass throwaway -dname "CN=Freefall" -noprompt
+            echo "FREEFALL_KEYSTORE=$RUNNER_TEMP/freefall.jks" >> "$GITHUB_ENV"
+            echo "FREEFALL_KEYSTORE_PASSWORD=throwaway" >> "$GITHUB_ENV"
           fi
 
       - name: Tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
       - name: Build APK
-        env:
-          FREEFALL_KEYSTORE_PASSWORD: ${{ secrets.FREEFALL_KEYSTORE_PASSWORD }}
         run: |
+          if [ -n "${{ secrets.FREEFALL_KEYSTORE_PASSWORD }}" ]; then export FREEFALL_KEYSTORE_PASSWORD="${{ secrets.FREEFALL_KEYSTORE_PASSWORD }}"; fi
           ./gradlew --no-daemon assembleRelease
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk "out/Freefall-${GITHUB_RUN_NUMBER}.apk"
