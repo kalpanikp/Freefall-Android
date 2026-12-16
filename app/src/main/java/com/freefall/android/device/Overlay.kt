@@ -74,6 +74,11 @@ class Overlay(private val ctx: Context) {
     fun draw(d: Drawing) = main.post { canvas.add(d) }
     fun clearDrawings() = main.post { canvas.clearDrawings() }
     fun status(text: String, color: Int, holdMs: Long = 0) = main.post { canvas.pill(text, color, holdMs) }
+    fun liveLabel(text: String) = main.post {
+        canvas.liveLabel = text
+        canvas.invalidate()
+    }
+
     fun live(on: Boolean) = main.post {
         canvas.liveOn = on
         canvas.invalidate()
@@ -243,6 +248,7 @@ class Overlay(private val ctx: Context) {
         private var pillColor = Color.GRAY
         private var pillUntil = 0L
         var liveOn = false
+        var liveLabel = "Live · Volume down twice to stop"
         private val drawings = ArrayList<Pair<Drawing, Long>>()
         private val loc = IntArray(2)
 
@@ -298,7 +304,7 @@ class Overlay(private val ctx: Context) {
                 cv.drawCircle(cx, cy, 8 * dp, paint)
             }
             if (pillText.isNotEmpty() && now < pillUntil) drawPill(cv, pillText, pillColor, height - 120 * dp)
-            if (liveOn) drawPill(cv, "Live · Volume down twice to stop", Color.parseColor("#EF4444"), 52 * dp)
+            if (liveOn) drawPill(cv, liveLabel, Color.parseColor("#EF4444"), 52 * dp)
             if (drawings.isNotEmpty() || (cx >= 0 && now < dotUntil) || (pillText.isNotEmpty() && pillUntil != Long.MAX_VALUE && now < pillUntil)) {
                 postInvalidateDelayed(250)
             }

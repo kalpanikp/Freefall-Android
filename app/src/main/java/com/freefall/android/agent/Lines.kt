@@ -11,6 +11,8 @@ package com.freefall.android.agent
  *   scroll up|down|left|right [@"target"]
  *   swipe up|down|left|right
  *   open "App name"          wait 300
+ *   dial "+91 98xxxxxxxx"     (opens the dialer with the number; never calls)
+ *   link "https://wa.me/9198xxxxxxxx"   (opens a web, WhatsApp, maps or mail link)
  */
 sealed class Line {
     data class Tap(val target: Ref, val long: Boolean = false, val double: Boolean = false) : Line()
@@ -21,6 +23,8 @@ sealed class Line {
     data class Swipe(val dir: String) : Line()
     data class Open(val app: String) : Line()
     data class Wait(val ms: Long) : Line()
+    data class Dial(val number: String) : Line()
+    data class Link(val url: String) : Line()
 }
 
 /** @"description" or @t3 (a ref from find). */
@@ -88,12 +92,22 @@ object Lines {
                     ?: throw IllegalArgumentException("open needs an app name")
                 Line.Open(app)
             }
+            "dial", "call" -> {
+                val n = (toks.quoted() ?: toks.rest()).trim()
+                val digits = n.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+                if (digits.count { it.isDigit() } !in 3..15) throw IllegalArgumentException("dial needs a phone number")
+                Line.Dial(digits)
+            }
+            "link", "url", "visit" -> {
+                val u = (toks.quoted() ?: toks.rest()).trim()
+                Line.Link(Links.check(u))
+            }
             "wait" -> {
                 val ms = toks.word()?.toLongOrNull() ?: throw IllegalArgumentException("wait needs milliseconds")
                 if (ms !in 0..MAX_WAIT) throw IllegalArgumentException("wait 0..$MAX_WAIT")
                 Line.Wait(ms)
             }
-            else -> throw IllegalArgumentException("unknown command $verb (use tap, long, double, type, clear, press, scroll, swipe, open, wait)")
+            else -> throw IllegalArgumentException("unknown command $verb (use tap, long, double, type, clear, press, scroll, swipe, open, dial, link, wait)")
         }
     }
 }
@@ -162,5 +176,20 @@ class Tokens(private val s: String) {
     fun end() {
         skip()
         if (i < s.length) throw IllegalArgumentException("unexpected \"${s.substring(i)}\"")
+    }
+}
+
+/** Which links `link` may open: web pages and the usual app links, nothing that runs or installs. */
+object Links {
+    private val OK = listOf("https://", "http://", "whatsapp://", "tel:", "mailto:", "geo:", "sms:", "smsto:", "upi://")
+
+    fun check(raw: String): String {
+        var u = raw.trim().trim('"')
+        if (u.isEmpty()) throw IllegalArgumentException("link needs a URL")
+        if (!u.contains("://") && !u.contains(":")) u = "https://$u"
+        if (u.startsWith("upi://", true)) throw IllegalArgumentException("payment links are not opened; ask the user to pay themselves")
+        if (OK.none { u.startsWith(it, ignoreCase = true) }) throw IllegalArgumentException("only web, WhatsApp, phone, mail, SMS and map links")
+        if (u.length > 2000) throw IllegalArgumentException("link too long")
+        return u
     }
 }

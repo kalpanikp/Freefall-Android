@@ -53,6 +53,9 @@ class FakeDevice(var screen: Screen = chatScreen()) : Device {
     override fun scroll(dir: String, node: Node?, durationMs: Long): Boolean { log.add("scroll $dir"); return true }
     override fun swipe(dir: String, durationMs: Long): Boolean { log.add("swipe $dir"); return true }
     override fun openApp(name: String): String? = if (name.equals("WhatsApp", true)) { log.add("open $name"); null } else "no app called \"$name\" is installed"
+    override fun dial(number: String): String? { log.add("dial $number"); return null }
+    override fun openLink(url: String): String? { log.add("link $url"); return null }
+    override fun awaitEditable(ms: Long): Node? = focused()?.takeIf { it.editable }
 }
 
 class FakeUi(var answer: Boolean? = true) : Ui {
@@ -80,6 +83,11 @@ class LinesTest {
         assertEquals(Line.Open("Google Maps"), Lines.parse("open \"Google Maps\""))
         assertEquals(Line.Open("Spotify"), Lines.parse("open Spotify"))
         assertEquals(Line.Wait(300), Lines.parse("- wait 300"))
+        assertEquals(Line.Dial("+919876543210"), Lines.parse("dial \"+91 98765 43210\""))
+        assertEquals(Line.Link("https://wa.me/919876543210?text=Hi"), Lines.parse("link \"wa.me/919876543210?text=Hi\""))
+        for (bad in listOf("dial \"12\"", "link \"upi://pay?pa=x\"", "link \"intent:#Intent;end\"", "link \"file:///sdcard/x\"")) {
+            try { Lines.parse(bad); fail("accepted: $bad") } catch (_: IllegalArgumentException) {}
+        }
     }
 
     @Test fun refuses_coordinates_and_junk() {
@@ -284,6 +292,24 @@ class LiveLoopTest {
             listOf("ready", "activity true", "audio 3", "agent Opening it", "done", "call act [\"press home\"]", "cancel [1]", "interrupted"),
             got,
         )
+    }
+}
+
+class CostTest {
+    @Test fun bills_by_modality() {
+        val meta = JSONObject("""{"promptTokensDetails":[{"modality":"AUDIO","tokenCount":1000000},{"modality":"IMAGE","tokenCount":1000000},{"modality":"TEXT","tokenCount":1000000}],
+            "responseTokensDetails":[{"modality":"AUDIO","tokenCount":1000000}],"thoughtsTokenCount":0}""")
+        assertEquals(3.0 + 1.0 + 0.75 + 12.0, Cost.usd(meta), 1e-9)
+        assertEquals(4.5 / 1_000_000 * 10, Cost.usd(JSONObject("""{"responseTokenCount":10}""")), 1e-12)
+    }
+}
+
+class DialTest {
+    @Test fun dial_and_whatsapp_links() {
+        val d = FakeDevice()
+        val a = Agent(d, FakeUi(), null, Pace.FAST)
+        assertTrue(a.act(listOf("dial \"9876543210\"", "link \"https://wa.me/919876543210\"")).getBoolean("ok"))
+        assertEquals(listOf("dial 9876543210", "link https://wa.me/919876543210"), d.log)
     }
 }
 

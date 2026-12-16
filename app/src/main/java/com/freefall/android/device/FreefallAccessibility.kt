@@ -38,6 +38,8 @@ class FreefallAccessibility : AccessibilityService(), Device {
     @Volatile private var latest: Frame? = null
     @Volatile private var live = HashMap<Int, AccessibilityNodeInfo>()
     private var volDownAt = 0L
+    /** Until when touches are Freefall's own gestures, not the person's. */
+    @Volatile private var ownTouchUntil = 0L
     private var buttonCallback: AccessibilityButtonController.AccessibilityButtonCallback? = null
 
     override fun onServiceConnected() {
@@ -60,7 +62,11 @@ class FreefallAccessibility : AccessibilityService(), Device {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) LiveSession.current?.userTouched()
+        if (event?.eventType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START &&
+            SystemClock.uptimeMillis() > ownTouchUntil
+        ) {
+            LiveSession.current?.userTouched()
+        }
     }
 
     override fun onInterrupt() {}
@@ -204,6 +210,7 @@ class FreefallAccessibility : AccessibilityService(), Device {
     private fun liveNode(n: Node?): AccessibilityNodeInfo? = n?.let { live[it.id] }?.takeIf { it.refresh() }
 
     private fun gesture(path: Path, durationMs: Long): Boolean {
+        ownTouchUntil = SystemClock.uptimeMillis() + durationMs + 600
         val done = CountDownLatch(1)
         var ok = false
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceAtLeast(1))).build()
@@ -217,20 +224,36 @@ class FreefallAccessibility : AccessibilityService(), Device {
     }
 
     override fun tap(x: Int, y: Int, node: Node?, durationMs: Long): Boolean {
-        // A real click on the control when Android exposes one (works even if
-        // something is drawn over it); otherwise a touch at the point.
-        liveNode(node)?.let { if (it.isClickable && it.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true }
-        return gesture(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, durationMs)
+        // A real click on the control when Android exposes one: the node
+        // itself, or the row/card it sits in (apps often make the parent
+        // clickable, not its label or icon). Otherwise a touch at the point.
+        liveNode(node)?.let { n -> clickable(n)?.let { if (it.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true } }
+        return gesture(dot(x, y), durationMs)
+    }
+
+    private fun clickable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = n
+        var hops = 0
+        while (cur != null && hops++ < 6) {
+            if (cur.isClickable && cur.isEnabled) return cur
+            cur = cur.parent
+        }
+        return null
+    }
+
+    /** A touch at one point, as a 1-pixel stroke: some apps ignore zero-length gestures. */
+    private fun dot(x: Int, y: Int) = Path().apply {
+        moveTo(x.toFloat(), y.toFloat())
+        lineTo(x.toFloat() + 1f, y.toFloat())
     }
 
     override fun longPress(x: Int, y: Int, node: Node?): Boolean {
         liveNode(node)?.let { if (it.isLongClickable && it.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return true }
-        return gesture(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, 650)
+        return gesture(dot(x, y), 650)
     }
 
     override fun doubleTap(x: Int, y: Int): Boolean =
-        gesture(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, 40) &&
-            gesture(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, 40)
+        gesture(dot(x, y), 40) && gesture(dot(x, y), 40)
 
     override fun focused(): Node? {
         val f = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
@@ -245,6 +268,39 @@ class FreefallAccessibility : AccessibilityService(), Device {
             box = Box(r.left, r.top, r.right, r.bottom), editable = f.isEditable, password = f.isPassword,
             focused = true, pkg = f.packageName?.toString().orEmpty(),
         )
+    }
+
+    override fun awaitEditable(ms: Long): Node? {
+        val end = SystemClock.uptimeMillis() + ms
+        while (true) {
+            focused()?.takeIf { it.editable }?.let { return it }
+            if (SystemClock.uptimeMillis() > end) break
+            Thread.sleep(100)
+        }
+        // No focus reported: one editable field on screen is the one.
+        return screen()?.nodes?.filter { it.editable && !it.password }?.singleOrNull()
+    }
+
+    override fun dial(number: String): String? {
+        return try {
+            startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(number))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Thread.sleep(500)
+            null
+        } catch (e: Exception) {
+            "couldn't open the dialer: ${e.message}"
+        }
+    }
+
+    override fun openLink(url: String): String? {
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Thread.sleep(700)
+            null
+        } catch (e: android.content.ActivityNotFoundException) {
+            "no app can open that link"
+        } catch (e: Exception) {
+            "couldn't open the link: ${e.message}"
+        }
     }
 
     override fun setText(node: Node?, text: String, append: Boolean): Boolean {

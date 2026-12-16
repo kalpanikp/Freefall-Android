@@ -40,6 +40,8 @@ class GeminiLive(
         fun onInterrupted()
         fun onTurnComplete()
         fun onClosed(error: String?)
+        /** One reply's bill, in US dollars (every reply bills the whole context). */
+        fun onUsage(usd: Double) {}
     }
 
     @Volatile private var ws: WebSocket? = null
@@ -158,6 +160,7 @@ class GeminiLive(
         msg.optJSONObject("toolCallCancellation")?.optJSONArray("ids")?.let { ids ->
             listener.onToolCancel((0 until ids.length()).map { ids.getString(it) })
         }
+        msg.optJSONObject("usageMetadata")?.let { listener.onUsage(Cost.usd(it)) }
         msg.optJSONObject("voiceActivity")?.let { listener.onUserActivity(it.optString("type") == "ACTIVITY_START") }
         val sc = msg.optJSONObject("serverContent") ?: return
         sc.optJSONObject("inputTranscription")?.let { t ->
@@ -219,5 +222,47 @@ class GeminiLive(
 
     companion object {
         fun b64(b: ByteArray): String = Base64.getEncoder().encodeToString(b)
+    }
+}
+
+/**
+ * Gemini 4 Live paid-tier rates, USD per 1M tokens (Google's price page,
+ * December 2026): text in 0.75, audio in 3.00, image/video in 1.00, text out
+ * (thinking included) 4.50, audio out 12.00.
+ */
+object Cost {
+    const val TEXT_IN = 0.75
+    const val AUDIO_IN = 3.00
+    const val IMAGE_IN = 1.00
+    const val TEXT_OUT = 4.50
+    const val AUDIO_OUT = 12.00
+
+    fun usd(meta: JSONObject): Double {
+        var c = 0.0
+        val inD = meta.optJSONArray("promptTokensDetails")
+        if (inD != null && inD.length() > 0) {
+            for (i in 0 until inD.length()) {
+                val d = inD.getJSONObject(i)
+                val n = d.optLong("tokenCount")
+                c += n * when (d.optString("modality")) {
+                    "AUDIO" -> AUDIO_IN
+                    "IMAGE", "VIDEO" -> IMAGE_IN
+                    else -> TEXT_IN
+                }
+            }
+        } else {
+            c += meta.optLong("promptTokenCount") * TEXT_IN
+        }
+        val outD = meta.optJSONArray("responseTokensDetails")
+        if (outD != null && outD.length() > 0) {
+            for (i in 0 until outD.length()) {
+                val d = outD.getJSONObject(i)
+                c += d.optLong("tokenCount") * if (d.optString("modality") == "AUDIO") AUDIO_OUT else TEXT_OUT
+            }
+        } else {
+            c += meta.optLong("responseTokenCount") * TEXT_OUT
+        }
+        c += meta.optLong("thoughtsTokenCount") * TEXT_OUT
+        return c / 1_000_000.0
     }
 }

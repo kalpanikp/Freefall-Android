@@ -31,6 +31,14 @@ class Prefs(ctx: Context) {
     var bubble: Boolean
         get() = p.getBoolean("bubble", true)
         set(v) = p.edit().putBoolean("bubble", v).apply()
+    /** Stop Live after this many minutes without speech or actions (0 = never). */
+    var autoStopMin: Int
+        get() = p.getInt("auto_stop", 2)
+        set(v) = p.edit().putInt("auto_stop", v).apply()
+    /** For showing the cost in rupees. */
+    var usdInr: Float
+        get() = p.getFloat("usd_inr", 88f)
+        set(v) = p.edit().putFloat("usd_inr", v).apply()
     var instructions: String
         get() = p.getString("instructions", "")!!
         set(v) = p.edit().putString("instructions", v.take(2000)).apply()
@@ -87,6 +95,8 @@ object State {
     @Volatile var live: Boolean = false
     @Volatile var starting: Boolean = false
     @Volatile var timingMs: Long? = null
+    /** This Live session's cost so far, US dollars (from Gemini's usage reports). */
+    @Volatile var costUsd: Double = 0.0
     @Volatile var error: String? = null
     val feed = ArrayList<Msg>()
     private val listeners = ArrayList<() -> Unit>()

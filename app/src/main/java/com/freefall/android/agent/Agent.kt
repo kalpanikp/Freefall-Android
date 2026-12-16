@@ -19,6 +19,11 @@ interface Device {
     fun scroll(dir: String, node: Node?, durationMs: Long): Boolean
     fun swipe(dir: String, durationMs: Long): Boolean
     fun openApp(name: String): String?
+    /** Open the dialer with this number filled in (never places the call). */
+    fun dial(number: String): String?
+    fun openLink(url: String): String?
+    /** Wait until a text field has input focus, up to `ms`. */
+    fun awaitEditable(ms: Long): Node?
 }
 
 /** What the agent shows the person (the overlay and app UI implement it). */
@@ -31,6 +36,8 @@ interface Ui {
     /** Ask before a risky step. Blocks until answered; null = no answer in time (counts as no). */
     fun confirm(summary: String, timeoutMs: Long): Boolean?
     fun timing(ms: Long)
+    /** A tool call and its result, for the session record. */
+    fun record(kind: String, text: String) {}
 }
 
 /**
@@ -75,10 +82,18 @@ class Agent(
     /** Run a tool call off the socket thread; reply with `answer`. */
     fun call(name: String, args: JSONObject, answer: (JSONObject) -> Unit) {
         worker.execute {
+            ui.record("tool", "$name ${args}")
             val r = try {
                 run(name, args)
             } catch (e: Exception) {
                 JSONObject().put("ok", false).put("error", e.message ?: e.javaClass.simpleName)
+            }
+            ui.record("result", r.toString())
+            // A failure is shown, not only told to the model.
+            if (!r.optBoolean("ok", true) || (name == "find" && !r.optBoolean("found", true))) {
+                val why = r.optString("error").ifBlank { if (name == "find") "couldn't find \"${args.optString("target")}\"" else "failed" }
+                ui.feed("error", why)
+                ui.say("⚠ $why")
             }
             answer(r)
         }
@@ -176,12 +191,16 @@ class Agent(
                     Safety.typeRefused(f.node)?.let { return it }
                     if (f.node?.editable != true) {
                         device.tap(f.x, f.y, f.node, pace.tapMs)
-                        Thread.sleep(250) // the keyboard and focus arrive after the tap
+                        // Focus and the keyboard arrive after the tap; slow apps take a moment.
+                        target = device.awaitEditable(1500)
+                    } else {
+                        target = f.node
                     }
-                    target = f.node?.takeIf { it.editable } ?: device.focused()
+                } else if (target == null || !target.editable) {
+                    target = device.awaitEditable(800)
                 }
                 Safety.typeRefused(target)?.let { return it }
-                if (target == null || !target.editable) return "no text field is focused: tap the field first or use type @\"field\" \"text\""
+                if (target == null || !target.editable) return "no text field is focused: tap the field first or use type @\"field\" \"text\" (for a phone number in the dialer use dial \"number\")"
                 val (parts, gap) = pace.chunks(line.text)
                 var append = line.into == null && target.text.isNotEmpty() && target.text != target.hint
                 for ((i, p) in parts.withIndex()) {
@@ -209,6 +228,8 @@ class Agent(
             is Line.Swipe -> device.swipe(line.dir, pace.swipeMs).ok("could not swipe")
             is Line.Open -> device.openApp(line.app)
             is Line.Wait -> { Thread.sleep(line.ms); null }
+            is Line.Dial -> device.dial(line.number)
+            is Line.Link -> device.openLink(line.url)
         }
     }
 
@@ -235,6 +256,8 @@ class Agent(
         is Line.Swipe -> "swipe ${l.dir}"
         is Line.Open -> "open \"${l.app}\""
         is Line.Wait -> "wait ${l.ms}"
+        is Line.Dial -> "dial ${l.number}"
+        is Line.Link -> "link ${l.url.take(60)}"
     }
 
     // ------------------------------------------------------------------ check / draw

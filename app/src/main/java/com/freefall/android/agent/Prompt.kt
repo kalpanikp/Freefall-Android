@@ -18,9 +18,13 @@ Tools:
     press back | home | recents | enter | notifications | quick
     scroll down        scroll up @"list"         swipe left
     open "App name"    wait 300
+    dial "+91 98xxxxxxxx"            opens the dialer with the number filled in (the user presses call)
+    link "https://wa.me/9198xxxxxxxx?text=Hi"   opens a web, WhatsApp chat, maps or mail link directly
   @"target" is a short description of a visible element ("Search field", "Send button", "second result"); Freefall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   To fill a field: type @"the field" "text", then press enter if it should submit.
   To start an app, use open "App name" instead of hunting for its icon.
+  For a phone number use dial; to message someone on WhatsApp by number use link "https://wa.me/<country code + number>?text=<message>"; then tap @"Send" (it asks the user first).
+  @"target" must be the words on the screen (the label you see), e.g. tap @"Contacts", not a guess like @"the contacts app icon".
 - find(target): check whether an element exists and where; returns a ref like t1.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
 - say(text): show a short message on screen (for things the user must read).

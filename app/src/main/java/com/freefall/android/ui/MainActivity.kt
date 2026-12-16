@@ -24,6 +24,8 @@ import android.widget.TextView
 import com.freefall.android.device.FreefallAccessibility
 import com.freefall.android.device.LiveSession
 import com.freefall.android.device.Prefs
+import com.freefall.android.device.SessionLog
+import android.widget.Toast
 import com.freefall.android.device.StartLiveActivity
 import com.freefall.android.device.State
 
@@ -83,6 +85,17 @@ class MainActivity : Activity() {
         body.addView(timing)
         body.addView(text("Start: this button, the bubble, the Quick Settings tile or the accessibility button.  Stop: volume down twice.", 12f, muted).apply {
             gravity = Gravity.CENTER; setPadding(0, px(4), 0, px(8))
+        })
+
+        body.addView(Button(this).apply {
+            text = "Share last session (for Claude)"; isAllCaps = false; setTextColor(Color.WHITE)
+            background = round(panel, 14f)
+            setOnClickListener {
+                SessionLog.share(this@MainActivity)?.let { Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show() }
+            }
+        }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(4) })
+        body.addView(text("Every Live session is saved as text (what you said, what it did, errors, cost). Share sends the newest one; a copy also goes to Downloads/Freefall.", 12f, muted).apply {
+            setPadding(0, px(4), 0, 0)
         })
 
         body.addView(section("Conversation"))
@@ -146,7 +159,9 @@ class MainActivity : Activity() {
         liveBtn.isEnabled = a11y && mic && key
         liveBtn.alpha = if (liveBtn.isEnabled) 1f else 0.4f
         status.text = State.status
-        timing.text = State.timingMs?.let { "Last request: first action $it ms after you finished talking" } ?: ""
+        val cost = if (State.costUsd > 0) "This session ≈ ₹" + String.format(java.util.Locale.US, "%.2f", State.costUsd * prefs.usdInr) else ""
+        val t = State.timingMs?.let { "First action $it ms after you finished talking" } ?: ""
+        timing.text = listOf(t, cost).filter { it.isNotEmpty() }.joinToString("  ·  ")
 
         feed.removeAllViews()
         val items = synchronized(State.feed) { State.feed.toList() }
@@ -193,6 +208,21 @@ class MainActivity : Activity() {
         }
         body.addView(speeds)
         body.addView(text("How fast it shows where it acts and types. Takes effect next time you start Live.", 12f, muted))
+
+        body.addView(section("Auto-stop (saves your credit)"))
+        val stops = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val sbtns = ArrayList<Button>()
+        for ((label, m) in listOf("Off" to 0, "1 min" to 1, "2 min" to 2, "5 min" to 5)) {
+            val b = Button(this).apply {
+                text = label; isAllCaps = false; setTextColor(Color.WHITE); tag = m
+                background = round(if (prefs.autoStopMin == m) accent else panel, 12f)
+                setOnClickListener { prefs.autoStopMin = m; sbtns.forEach { it.background = round(if (it.tag == m) accent else panel, 12f) } }
+            }
+            sbtns.add(b)
+            stops.addView(b, LinearLayout.LayoutParams(0, px(44), 1f).apply { marginEnd = px(6) })
+        }
+        body.addView(stops)
+        body.addView(text("Live bills while it listens, even in silence (roughly ₹1–4 a minute). It stops by itself after this long without speech or actions.", 12f, muted))
 
         body.addView(section("Options"))
         body.addView(toggle("Speak replies out loud", prefs.speak) { prefs.speak = it })

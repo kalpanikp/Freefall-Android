@@ -34,6 +34,14 @@ class LiveSession private constructor(private val ctx: Context, private val a11y
     private val userBuf = StringBuilder()
     private val agentBuf = StringBuilder()
     private val accent = Color.parseColor("#8B7CF6")
+    private val log = SessionLog(ctx)
+    @Volatile private var lastActive = System.currentTimeMillis()
+    private var watchdog: Thread? = null
+    private val inr get() = prefs.usdInr.toDouble()
+
+    private fun active() { lastActive = System.currentTimeMillis() }
+
+    private fun rupees(usd: Double) = "₹" + String.format(java.util.Locale.US, "%.2f", usd * inr)
 
     private fun begin() {
         State.starting = true
@@ -41,6 +49,9 @@ class LiveSession private constructor(private val ctx: Context, private val a11y
         State.status = "Starting Live…"
         State.changed()
         overlay.status("Starting Live…", accent)
+        State.costUsd = 0.0
+        log.line("system", "Live starting with ${prefs.liveModel}, action speed ${prefs.pace}, auto-stop ${prefs.autoStopMin} min")
+        if (prefs.instructions.isNotBlank()) log.line("system", "Custom instructions: ${prefs.instructions}")
         live.connect()
     }
 
@@ -63,6 +74,8 @@ class LiveSession private constructor(private val ctx: Context, private val a11y
         State.status = "Off"
         State.error = error
         if (error != null) State.add("error", error) else State.add("system", "Live ended.")
+        log.line(if (error != null) "error" else "system", (error ?: "Live ended") + ". Session cost ≈ ${rupees(State.costUsd)} (\$${String.format(java.util.Locale.US, "%.4f", State.costUsd)})")
+        watchdog?.interrupt()
         LiveService.stop(ctx)
     }
 
@@ -90,10 +103,13 @@ class LiveSession private constructor(private val ctx: Context, private val a11y
         overlay.status("Listening…", Color.parseColor("#EF4444"), 2500)
         if (mic == null) startMic()
         if (frames == null) startFrames()
+        if (watchdog == null) startWatchdog()
+        log.line("system", "Live is on")
         if (prefs.speak) startSpeaker()
     }
 
     override fun onToolCall(id: String, name: String, args: JSONObject) {
+        active()
         State.status = "Working"
         State.changed()
         agent.call(name, args) { r ->
@@ -106,6 +122,7 @@ class LiveSession private constructor(private val ctx: Context, private val a11y
     override fun onToolCancel(ids: List<String>) {}
 
     override fun onUserActivity(active: Boolean) {
+        active()
         if (active) {
             track?.runCatching { pause(); flush(); play() }
             agent.resume()
@@ -115,9 +132,11 @@ class LiveSession private constructor(private val ctx: Context, private val a11y
     }
 
     override fun onUserText(text: String, final: Boolean) {
+        active()
         userBuf.append(text)
         State.add("you", userBuf.toString().trim(), partial = !final)
         if (final) {
+            log.line("you", userBuf.toString().trim())
             userBuf.setLength(0)
             agent.heard()
         }
@@ -139,11 +158,13 @@ class LiveSession private constructor(private val ctx: Context, private val a11y
     override fun onTurnComplete() {
         if (userBuf.isNotEmpty()) {
             State.add("you", userBuf.toString().trim())
+            log.line("you", userBuf.toString().trim())
             userBuf.setLength(0)
         }
         if (agentBuf.isNotEmpty()) {
             val t = agentBuf.toString().trim()
             State.add("agent", t)
+            log.line("freefall", t)
             overlay.status(t, Color.parseColor("#E5E7EB"), 8000)
             agentBuf.setLength(0)
         }
@@ -152,6 +173,30 @@ class LiveSession private constructor(private val ctx: Context, private val a11y
     }
 
     override fun onClosed(error: String?) = end(error)
+
+    override fun onUsage(usd: Double) {
+        State.costUsd += usd
+        overlay.liveLabel("Live · ${rupees(State.costUsd)} · Volume down twice to stop")
+        State.changed()
+    }
+
+    /** Stops Live after a few silent minutes, so a forgotten session can't drain the credit. */
+    private fun startWatchdog() {
+        val limit = prefs.autoStopMin
+        if (limit <= 0) return
+        watchdog = Thread({
+            try {
+                while (running) {
+                    Thread.sleep(5000)
+                    if (System.currentTimeMillis() - lastActive > limit * 60_000L) {
+                        State.add("system", "No speech for $limit min, so Live stopped to save your credit.")
+                        end(null)
+                    }
+                }
+            } catch (_: InterruptedException) {
+            }
+        }, "freefall-watchdog").apply { isDaemon = true; start() }
+    }
 
     // ------------------------------------------------------------ streams
     @SuppressLint("MissingPermission") // checked before the session starts
@@ -212,7 +257,11 @@ class LiveSession private constructor(private val ctx: Context, private val a11y
     override fun companion(x: Int, y: Int) { overlay.companion(x, y, accent) }
     override fun draw(d: Drawing) { overlay.draw(d) }
     override fun say(text: String) { overlay.status(text, Color.parseColor("#E5E7EB"), 8000) }
-    override fun feed(who: String, text: String) { State.add(who, text) }
+    override fun feed(who: String, text: String) {
+        State.add(who, text)
+        log.line(who, text)
+    }
+    override fun record(kind: String, text: String) = log.line(kind, text)
     override fun status(s: String) {
         State.status = s
         State.changed()
@@ -220,6 +269,7 @@ class LiveSession private constructor(private val ctx: Context, private val a11y
     }
     override fun confirm(summary: String, timeoutMs: Long): Boolean? = overlay.confirm(summary, timeoutMs)
     override fun timing(ms: Long) {
+        log.line("timing", "first action $ms ms after you finished talking")
         State.timingMs = ms
         State.changed()
     }
