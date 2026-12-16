@@ -8,6 +8,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -39,12 +42,25 @@ jobs:
           ./gradlew --no-daemon assembleRelease
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk "out/Freefall-${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/release/app-release.apk out/Freefall.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: Freefall-APK
           path: out/*.apk
           if-no-files-found: error
+
+      # A public release per build on main: open the Releases page (or the
+      # fixed link below) on the phone and install. No GitHub login needed.
+      - name: Publish release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v0.1.${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" out/Freefall.apk "out/Freefall-${GITHUB_RUN_NUMBER}.apk" \
+            --title "Freefall for Android 0.1.${GITHUB_RUN_NUMBER}" --latest \
+            --notes "Install on your phone: download **Freefall.apk** and open it. Latest build is always at https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/Freefall.apk — commit ${GITHUB_SHA::7}."
 
       - uses: actions/upload-artifact@v4
         if: always()

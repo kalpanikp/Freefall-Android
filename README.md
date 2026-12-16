@@ -24,7 +24,7 @@ so there's no subscription.
 
 ## Install
 
-1. Download `Freefall-<n>.apk` from the latest run under **Actions → android → Artifacts**, unzip it, and open the APK on your phone (allow your browser or Files app to install apps).
+1. On your phone, open **https://github.com/kalpanikp/Freefall-Android/releases/latest/download/Freefall.apk** and install it (allow your browser to install apps when asked). Every build on `main` is published on the Releases page.
 2. Open Freefall and follow the setup:
    - **Allow restricted settings:** App info → ⋮ → *Allow restricted settings*. Android requires this for accessibility apps installed outside the Play Store.
    - **Accessibility → Freefall → On.**
