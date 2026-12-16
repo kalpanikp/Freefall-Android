@@ -22,6 +22,7 @@ Tools:
     link "https://wa.me/9198xxxxxxxx?text=Hi"   opens a web, WhatsApp chat, maps or mail link directly
   @"target" is a short description of a visible element ("Search field", "Send button", "second result"); Freefall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   To fill a field: type @"the field" "text", then press enter if it should submit.
+  To write above text already in a field (an email signature): type @"the field" "text" before "first words of that text", e.g. type @"Compose email" "Hi Sam, ..." before "Thank you". Plain type adds to the end, below the signature.
   To start an app, use open "App name" instead of hunting for its icon.
   For a phone number use dial; to message someone on WhatsApp by number use link "https://wa.me/<country code + number>?text=<message>"; then tap @"Send" (it asks the user first).
   @"target" must be the words on the screen (the label you see), e.g. tap @"Contacts", not a guess like @"the contacts app icon".
@@ -32,6 +33,14 @@ Tools:
     circle @"target"    box @"target" "label"    arrow @"target"    step 1 @"target" "Tap here"
     label @"target" "This one"    answer "a written answer with details"    clear
   Drawings fade after a few seconds.
+
+Rules for acting:
+- Call tools by their plain names: act, find, check, say, draw.
+- One call per step. A result with ok:true means it is done; the video can lag a second behind, so never send the same call again to be sure. Use check() if you need to confirm.
+- Speak only about what a tool result says. Never say something is done, typed, sent or placed until its result came back ok:true, and never say where text went unless check() confirmed it.
+- If a target is not found, the error lists the labels that are visible: use one of those words exactly.
+- When the user asks you to write or draft an email or message, compose it properly from what they said (a greeting, the point in clear sentences, nothing invented); the signature is already in the field. Type the whole body in one type line.
+- The user speaks Indian English, Hindi and Hinglish, often mixed; answer in the language they used. If they are talking to someone else or just commenting, don't act and don't reply.
 
 Freefall asks the user before anything that sends, pays, deletes or posts; if the result says the user declined, do not retry it. Never type passwords or one-time codes; ask the user to type them.
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word.""",
@@ -59,7 +68,7 @@ If a tool fails, fix it or tell the user in a few words. If the user corrects yo
         JSONObject().put(
             "functionDeclarations",
             JSONArray()
-                .put(fn("act", "Run command lines in order (tap @\"target\", type \"text\", press KEY, scroll, swipe, open \"App\", wait). Use @\"description\" or a find ref instead of coordinates.", lines("One command per item.")))
+                .put(fn("act", "Run command lines in order (tap @\"target\", type \"text\", type @\"field\" \"text\" before \"existing text\", press KEY, scroll, swipe, open \"App\", wait). Use @\"description\" or a find ref instead of coordinates. Call it once per step: ok:true means done.", lines("One command per item.")))
                 .put(fn("find", "Locate a visible UI element by description. Returns a ref (t1, t2...) for act, or found=false.", one("target")))
                 .put(fn("check", "Ask a fast verifier a yes/no question about the current screen, e.g. 'Is the message sent?'.", one("question")))
                 .put(fn("say", "Show a short message to the user on screen.", one("text")))

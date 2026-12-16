@@ -56,6 +56,11 @@ class Agent(
     private val stopped = AtomicBoolean(false)
     private val interrupted = AtomicBoolean(false)
     private val heardAt = AtomicLong(0)
+    /** Notes for the model about the batch in progress (skipped repeats, ...). */
+    private val notes = JSONArray()
+    @Volatile private var lastAct: Pair<String, Long>? = null
+    /** How long a missing target is looked for again before giving up (screens animate in). */
+    var findWaitMs = 1200L
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "freefall-agent").apply { isDaemon = true } }
 
     /** Stop everything now (volume-down twice, the Stop button). */
@@ -90,8 +95,9 @@ class Agent(
             }
             ui.record("result", r.toString())
             // A failure is shown, not only told to the model.
-            if (!r.optBoolean("ok", true) || (name == "find" && !r.optBoolean("found", true))) {
-                val why = r.optString("error").ifBlank { if (name == "find") "couldn't find \"${args.optString("target")}\"" else "failed" }
+            val tool = toolName(name)
+            if (!r.optBoolean("ok", true) || (tool == "find" && !r.optBoolean("found", true))) {
+                val why = r.optString("error").substringBefore(". Visible:").ifBlank { if (tool == "find") "couldn't find \"${args.optString("target")}\"" else "failed" }
                 ui.feed("error", why)
                 ui.say("⚠ $why")
             }
@@ -103,7 +109,10 @@ class Agent(
         worker.shutdownNow()
     }
 
-    fun run(name: String, args: JSONObject): JSONObject = when (name) {
+    /** Gemini sometimes prefixes a namespace ("default_api:say", "tools.act"). */
+    fun toolName(raw: String) = raw.substringAfterLast(':').substringAfterLast('.').trim()
+
+    fun run(rawName: String, args: JSONObject): JSONObject = when (val name = toolName(rawName)) {
         "act" -> act(strings(args.opt("lines")))
         "find" -> find(args.optString("target"))
         "check" -> check(args.optString("question"))
@@ -123,6 +132,14 @@ class Agent(
         r.ref?.let { return refs[it] }
         val desc = r.desc ?: return null
         Resolver.find(desc, screen)?.let { return it }
+        // Not there yet: the screen may still be animating in (a popup closing,
+        // a keyboard opening). Look at the tree again for a moment.
+        val until = System.currentTimeMillis() + findWaitMs
+        while (System.currentTimeMillis() < until && !stopped.get()) {
+            Thread.sleep(200)
+            val again = device.screen() ?: break
+            Resolver.find(desc, again)?.let { return it }
+        }
         // Not in the tree: look at the pixels.
         val v = vision ?: return null
         val f = device.frame() ?: return null
@@ -136,7 +153,7 @@ class Agent(
 
     fun find(target: String): JSONObject {
         val screen = device.screen() ?: return JSONObject().put("found", false).put("error", "can't read the screen")
-        val f = resolve(Ref(desc = target), screen) ?: return JSONObject().put("found", false)
+        val f = resolve(Ref(desc = target), screen) ?: return JSONObject().put("found", false).put("visible", visible())
         val id = "t${++refN}"
         refs[id] = f
         if (refs.size > 64) refs.remove("t${refN - 64}")
@@ -148,6 +165,18 @@ class Agent(
         if (lines.isEmpty()) return JSONObject().put("ok", false).put("error", "no lines")
         val done = JSONArray()
         interrupted.set(false)
+        while (notes.length() > 0) notes.remove(0)
+        // The model often sends "open Gmail" again a second later, before the
+        // next frame shows the app. Opening is idempotent: answer, don't redo.
+        val key = lines.joinToString("\n") { it.trim() }
+        val parsed = lines.mapNotNull { runCatching { Lines.parse(it) }.getOrNull() }
+        val idempotent = parsed.size == lines.size && parsed.all { it is Line.Open || it is Line.Link || it is Line.Dial }
+        lastAct?.let { (k, at) ->
+            if (idempotent && k == key && System.currentTimeMillis() - at < REPEAT_MS) {
+                return JSONObject().put("ok", true).put("done", JSONArray())
+                    .put("note", "already done a moment ago; nothing repeated. The screen may take a second to show it.")
+            }
+        }
         for (raw in lines.take(12)) {
             if (stopped.get()) return fail(done, "stopped by the user")
             if (interrupted.getAndSet(false)) return fail(done, "the user touched the screen and took over")
@@ -157,7 +186,22 @@ class Agent(
             done.put(raw)
             mark()
         }
-        return JSONObject().put("ok", true).put("done", done)
+        lastAct = key to System.currentTimeMillis()
+        return JSONObject().put("ok", true).put("done", done).also { if (notes.length() > 0) it.put("notes", JSONArray(notes.toString())) }
+    }
+
+    /** What the model can name instead, when its target isn't on screen. */
+    private fun visible(): JSONArray {
+        val s = device.screen() ?: return JSONArray()
+        val out = JSONArray()
+        s.nodes.filter { (it.clickable || it.editable) && it.label.isNotBlank() && !it.password }
+            .map { it.label.replace('\n', ' ').take(40) }.distinct().take(20).forEach { out.put(it) }
+        return out
+    }
+
+    private fun notFound(r: Ref): String {
+        val v = visible()
+        return "could not find $r on screen" + if (v.length() > 0) ". Visible: " + (0 until v.length()).joinToString(", ") { "\"${v.getString(it)}\"" } else ""
     }
 
     private fun mark() {
@@ -173,7 +217,7 @@ class Agent(
         return when (line) {
             is Line.Tap -> {
                 val screen = device.screen() ?: return "can't read the screen"
-                val f = resolve(line.target, screen) ?: return "could not find ${line.target} on screen"
+                val f = resolve(line.target, screen) ?: return notFound(line.target)
                 show(f)
                 Safety.tapNeedsConfirm(f)?.let { if (!ask(it)) return "the user declined: did not tap" }
                 when {
@@ -186,7 +230,7 @@ class Agent(
                 var target: Node? = device.focused()
                 if (line.into != null) {
                     val screen = device.screen() ?: return "can't read the screen"
-                    val f = resolve(line.into, screen) ?: return "could not find ${line.into} on screen"
+                    val f = resolve(line.into, screen) ?: return notFound(line.into)
                     show(f)
                     Safety.typeRefused(f.node)?.let { return it }
                     if (f.node?.editable != true) {
@@ -201,6 +245,20 @@ class Agent(
                 }
                 Safety.typeRefused(target)?.let { return it }
                 if (target == null || !target.editable) return "no text field is focused: tap the field first or use type @\"field\" \"text\" (for a phone number in the dialer use dial \"number\")"
+                val have = if (target.text == target.hint) "" else target.text
+                // Typed already (a repeated call, or the user asked again): never type it twice.
+                if (line.text.length >= 6 && squash(have).contains(squash(line.text), ignoreCase = true)) {
+                    notes.put("\"${line.text.take(40)}\" is already in ${target.label.ifBlank { "the field" }}; not typed again")
+                    return null
+                }
+                if (line.before != null) {
+                    val at = have.indexOf(line.before, ignoreCase = true)
+                    if (at < 0) return "\"${line.before}\" is not in ${target.label.ifBlank { "the field" }}, so there is nothing to type before"
+                    val head = have.substring(0, at).trimEnd()
+                    val body = line.text.trimEnd()
+                    val full = (if (head.isEmpty()) "" else head + "\n\n") + body + "\n\n" + have.substring(at)
+                    return device.setText(target, full, false).ok("could not type into ${target.label.ifBlank { "the field" }}")
+                }
                 val (parts, gap) = pace.chunks(line.text)
                 var append = line.into == null && target.text.isNotEmpty() && target.text != target.hint
                 for ((i, p) in parts.withIndex()) {
@@ -213,7 +271,7 @@ class Agent(
             }
             is Line.Clear -> {
                 val screen = device.screen() ?: return "can't read the screen"
-                val f = resolve(line.target, screen) ?: return "could not find ${line.target}"
+                val f = resolve(line.target, screen) ?: return notFound(line.target)
                 Safety.typeRefused(f.node)?.let { return it }
                 device.setText(f.node, "", false).ok("could not clear it")
             }
@@ -235,6 +293,8 @@ class Agent(
 
     private fun Boolean.ok(err: String) = if (this) null else err
 
+    private fun squash(t: String) = t.replace(Regex("\\s+"), " ").trim()
+
     private fun show(f: Found) {
         ui.companion(f.x, f.y)
         if (pace.showMs > 0) Thread.sleep(pace.showMs)
@@ -249,7 +309,7 @@ class Agent(
 
     private fun describe(l: Line) = when (l) {
         is Line.Tap -> (if (l.long) "long " else if (l.double) "double " else "tap ") + l.target
-        is Line.Type -> "type " + (l.into?.let { "$it " } ?: "") + "\"" + l.text.take(40) + "\""
+        is Line.Type -> "type " + (l.into?.let { "$it " } ?: "") + "\"" + l.text.take(40) + "\"" + (l.before?.let { " before \"$it\"" } ?: "")
         is Line.Clear -> "clear ${l.target}"
         is Line.Press -> "press ${l.key}"
         is Line.Scroll -> "scroll ${l.dir}" + (l.target?.let { " $it" } ?: "")
@@ -289,5 +349,10 @@ class Agent(
             mark()
         }
         return JSONObject().put("ok", true).put("done", drawn)
+    }
+
+    companion object {
+        /** An identical open/link/dial within this window is a repeat, not a new request. */
+        const val REPEAT_MS = 5000L
     }
 }

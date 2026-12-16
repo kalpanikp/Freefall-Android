@@ -7,6 +7,7 @@ package com.freefall.android.agent
  *
  *   tap @"target"            long @"target"        double @"target"
  *   type "text"              type @"field" "text"  clear @"field"
+ *   type @"field" "text" before "Thank you"   (inserts above existing text, e.g. a signature)
  *   press back|home|recents|enter|notifications|quick
  *   scroll up|down|left|right [@"target"]
  *   swipe up|down|left|right
@@ -16,7 +17,8 @@ package com.freefall.android.agent
  */
 sealed class Line {
     data class Tap(val target: Ref, val long: Boolean = false, val double: Boolean = false) : Line()
-    data class Type(val text: String, val into: Ref? = null) : Line()
+    /** `before`: put the text in front of this existing text in the field (an email signature). */
+    data class Type(val text: String, val into: Ref? = null, val before: String? = null) : Line()
     data class Clear(val target: Ref) : Line()
     data class Press(val key: String) : Line()
     data class Scroll(val dir: String, val target: Ref?) : Line()
@@ -62,9 +64,15 @@ object Lines {
             "type" -> {
                 val into = toks.ref()
                 val text = toks.quoted() ?: throw IllegalArgumentException("type needs \"text\"")
+                var before: String? = null
+                if ((toks.peekWord()?.lowercase() ?: "") in setOf("before", "above")) {
+                    toks.word()
+                    before = toks.quoted()?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: throw IllegalArgumentException("before needs \"existing text\"")
+                }
                 toks.end()
                 if (text.length > MAX_TEXT) throw IllegalArgumentException("text too long")
-                Line.Type(text, into)
+                Line.Type(text, into, before)
             }
             "clear" -> Line.Clear(toks.ref() ?: throw IllegalArgumentException("clear needs @\"field\"")).also { toks.end() }
             "press", "key" -> {
