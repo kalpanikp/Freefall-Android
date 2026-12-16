@@ -16,6 +16,9 @@ object Resolver {
         "result" to setOf("text", "view", "button", "link"), "item" to setOf("text", "view", "button"),
         "row" to setOf("view", "text"), "message" to setOf("text", "view"), "chat" to setOf("view", "text"),
     )
+    private val HARD_ROLES = setOf(
+        "field", "box", "input", "textbox", "bar", "searchbar", "button", "checkbox", "switch", "toggle", "tab",
+    )
     private val ORDINALS = mapOf(
         "first" to 1, "1st" to 1, "second" to 2, "2nd" to 2, "third" to 3, "3rd" to 3, "fourth" to 4, "4th" to 4,
         "fifth" to 5, "5th" to 5, "sixth" to 6, "seventh" to 7, "eighth" to 8, "last" to -1, "top" to 1,
@@ -30,7 +33,9 @@ object Resolver {
         if (q.isEmpty()) return null
         val ordinal = q.firstNotNullOfOrNull { ORDINALS[it] }
         val roles = q.flatMap { ROLE_WORDS[it] ?: emptySet() }.toSet()
-        val content = q.filter { it !in STOP && it !in ORDINALS && it !in ROLE_WORDS }
+        // "button", "field" name a kind of control; "message", "result", "icon"
+        // also name what is in it, so they stay words to match too.
+        val content = q.filter { it !in STOP && it !in ORDINALS && it !in HARD_ROLES }
         val visible = screen.nodes.filter {
             it.box.width > 2 && it.box.height > 2 && it.box.right > 0 && it.box.bottom > 0 &&
                 it.box.left < screen.width && it.box.top < screen.height
